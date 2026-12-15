@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { Remote } from '../types'
-import { advisorName, chips, isUnpushed, modelName, NERD, rollup } from './logic'
+import type { Info, Remote } from '../types'
+import { advisorName, chips, isUnpushed, modelName, NERD, rollup, snapshot } from './logic'
 
 const base: Remote = {
   branch: 'main',
@@ -115,5 +115,31 @@ describe('advisorName', () => {
   test('a model id reads like the model pill', () => {
     expect(advisorName('claude-fable-5-2')).toBe('Fable 5.2')
     expect(advisorName('claude-fable-5-2')).toBe(modelName('claude-fable-5-2'))
+  })
+})
+
+describe('snapshot', () => {
+  const info: Info = {
+    model: 'Opus 5.5', dir: 'herdr-ui', branch: 'feat/x', add: 3, del: 1, ahead: 2, behind: 0,
+    hasUpstream: true, acct: 'fox', ctx: 12, h5: { pct: 7, resetsAt: '2026-12-15T18:00:00Z' }, d7: null,
+  }
+  const pr: Remote = { branch: 'feat/x', defaultBranch: 'main', isInMain: false, pr: { number: 8, state: 'OPEN', isDraft: false, checks: 'fail' } }
+
+  test('carries the display values and the raw limits', () => {
+    const s = snapshot(info, pr, 't17z', 1000)
+    expect(s.terminal).toBe('t17z')
+    expect(s.at).toBe(1000)
+    expect(s.sync).toBe('↑2')
+    expect(s.h5?.resetsAt).toBe('2026-12-15T18:00:00Z')
+  })
+  test('CI chips name an icon instead of a Nerd Font glyph', () => {
+    const c = snapshot(info, pr, 't1', 0).chips
+    expect(c[0]?.text).toBe('#8')
+    expect(c[1]?.icon).toBe('ciFail')
+    expect(c[1]?.tone).toBe('bad')
+    expect(c[1]?.text).toBe('')
+  })
+  test('remote parts of another branch are left out', () => {
+    expect(snapshot(info, { ...pr, branch: 'main' }, 't1', 0).chips).toEqual([])
   })
 })

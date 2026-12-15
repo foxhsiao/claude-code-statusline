@@ -2,6 +2,12 @@
 
 statusline-capsule 的版本紀錄（ship-band 已併入，見 0.5.0）。
 
+## statusline-capsule 0.10.0
+
+- 在 Herdr 裡（有 `HC_TERMINAL_ID`）時，把膠囊內容寫到 `~/.config/herdr-app/data/claude-capsule/<terminal>.json`，給 Herdr 狀態列畫同樣的膠囊。每分鐘、每次改檔的工具呼叫後、每回合結束時更新。`HERDR_APP_HOME` 有設時改寫到那裡。
+- Herdr 狀態列在畫時會每分鐘更新 `reader.json`。這個檔案在 150 秒內有更新，終端機裡就不畫膠囊，避免重複；狀態列關掉或檔案過期，膠囊就回到提示列上方。不在 Herdr 裡的 session 完全不受影響。
+- 匯出內容（`logic.ts` 的 `snapshot`）：帳號、模型（含顧問）、資料夾、分支、增刪行數、同步狀態、PR／CI 標籤（CI 用圖示名稱，不用 Nerd Font 字元），以及用量和原始重置時間，倒數由 Herdr 畫的時候算。
+
 ## statusline.sh（2026-11-25）
 
 - `statusline.sh` 也加上短名對照表，`advisorModel` 設成 `fable` 時顯示「顧問 Fable 5.2」。表的內容跟 mod 的 `ALIASES` 一樣，新模型出來時兩邊要一起改。mod 本身沒有變動，版本不變。

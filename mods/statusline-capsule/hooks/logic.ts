@@ -1,4 +1,4 @@
-import type { Checks, Remote } from '../types'
+import type { Checks, Info, Limit, Remote } from '../types'
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'dim'
 export type Chip = { text: string; tone: Tone }
@@ -111,3 +111,56 @@ export const chips = (r: Remote, g: Glyphs = NERD): Chip[] => {
 // commit proves it was pushed, even when the upstream is not set (or is gone after the branch was deleted).
 export const isUnpushed = (r: Remote, hasUpstream: boolean): boolean =>
   !hasUpstream && r.branch !== r.defaultBranch && r.pr === null && !r.isInMain
+
+// What another app (Herdr's status bar) needs to draw the same capsules: the display values the band derives,
+// with icon names instead of Nerd Font glyphs, and the limits' raw reset times so it counts down at draw time.
+export type SnapshotChip = { text: string; tone: Tone; icon?: 'ciPass' | 'ciFail' | 'ciPending' }
+export type Snapshot = {
+  v: 1
+  terminal: string
+  at: number
+  acct: string | null
+  model: string
+  dir: string
+  branch: string | null
+  add: number
+  del: number
+  sync: string
+  chips: SnapshotChip[]
+  ctx: number | null
+  h5: Limit | null
+  d7: Limit | null
+}
+
+const NAMED: Glyphs = { ...NERD, ciPass: 'ciPass', ciFail: 'ciFail', ciPending: 'ciPending' }
+const ICONS = new Set(['ciPass', 'ciFail', 'ciPending'])
+
+// the remote parts only once they belong to the branch on screen, as the band draws them
+export const remoteFor = (i: Info, loaded: Remote | null): Remote | null =>
+  loaded !== null && i.branch !== null && loaded.branch === i.branch ? loaded : null
+
+// commits not pushed / not pulled, or ↑新 for a branch never pushed; empty when in sync
+export const syncText = (i: Info, r: Remote | null): string =>
+  `${i.ahead > 0 ? `↑${i.ahead} ` : ''}${i.behind > 0 ? `↓${i.behind} ` : ''}${r !== null && isUnpushed(r, i.hasUpstream) ? '↑新 ' : ''}`
+
+export const snapshot = (i: Info, loaded: Remote | null, terminal: string, at: number): Snapshot => {
+  const r = remoteFor(i, loaded)
+  return {
+    v: 1,
+    terminal,
+    at,
+    acct: i.acct,
+    model: i.model,
+    dir: i.dir,
+    branch: i.branch,
+    add: i.add,
+    del: i.del,
+    sync: syncText(i, r).trimEnd(),
+    chips: (r === null ? [] : chips(r, NAMED)).map(c =>
+      ICONS.has(c.text) ? { text: '', tone: c.tone, icon: c.text as SnapshotChip['icon'] } : c,
+    ),
+    ctx: i.ctx,
+    h5: i.h5,
+    d7: i.d7,
+  }
+}

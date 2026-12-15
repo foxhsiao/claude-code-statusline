@@ -2,13 +2,53 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Info, Limit, Pr, Remote } from '../types'
-import { advisorName, chips, isUnpushed, modelName, NERD, rollup } from './logic'
+import { advisorName, chips, modelName, NERD, remoteFor, rollup, snapshot, syncText } from './logic'
 import { pill } from './pill'
 import type { IconName, Part } from './pill'
 import type { Tone } from './logic'
 
 const info = atom({ plugin: 'statusline-capsule', key: 'info' } as const, null)
 const remote = atom({ plugin: 'statusline-capsule', key: 'remote' } as const, null)
+
+// Inside Herdr (HC_TERMINAL_ID set) the capsules are also written to a file per terminal, for Herdr's status bar
+// to draw. While Herdr says it draws them (its reader file is fresh), the band above the prompt steps aside.
+type Herdr = { file: string; reader: string }
+let herdr: Herdr | null = null
+let lastInfo: Info | null = null
+let lastRemote: Remote | null = null
+let drawnByHerdr = false
+// Herdr's status bar rewrites its reader file every minute; past this it is gone and the band comes back
+const READER_TTL_MS = 150_000
+
+async function findHerdr($: EngineInterface): Promise<Herdr | null> {
+  const id = await $.env.get('HC_TERMINAL_ID')
+  if (!id || !/^[\w/-]+$/.test(id)) return null
+  const home = (await $.env.get('HERDR_APP_HOME')) || `${await $.env.get('HOME')}/.config/herdr-app`
+  const dir = `${home}/data/claude-capsule`
+  return { file: `${dir}/${id.replace(/\//g, '_')}.json`, reader: `${dir}/reader.json` }
+}
+
+async function exportSnapshot($: EngineInterface) {
+  if (herdr === null || lastInfo === null) return
+  const id = herdr.file.split('/').pop()!.replace(/\.json$/, '')
+  await $.fs.write(herdr.file, JSON.stringify(snapshot(lastInfo, lastRemote, id, await $.clock.now()))).catch(() => {})
+}
+
+async function checkReader($: EngineInterface) {
+  let fresh = false
+  if (herdr !== null) {
+    try {
+      const at = Number(JSON.parse(await $.fs.read(herdr.reader))?.at)
+      fresh = (await $.clock.now()) - at < READER_TTL_MS
+    } catch {
+      fresh = false
+    }
+  }
+  if (fresh !== drawnByHerdr) {
+    drawnByHerdr = fresh
+    $.ui.invalidate('ui.render')
+  }
+}
 
 // the network parts (fetch, gh) are re-read at most this often
 const REMOTE_TTL_MS = 60_000
@@ -147,6 +187,8 @@ async function refresh($: EngineInterface) {
     d7: pick('seven_day'),
   }
   await update($, info, () => next)
+  lastInfo = next
+  await exportSnapshot($)
 }
 
 type Cache = { key: string; at: number; remote: Remote | null; isBusy: boolean }
@@ -193,6 +235,8 @@ async function refreshRemote($: EngineInterface, cache: Cache, isForced: boolean
     const root = (await run($, cwd, ['git', 'rev-parse', '--show-toplevel']))?.trim()
     if (!root) {
       await update($, remote, () => null)
+      lastRemote = null
+      await exportSnapshot($)
       return
     }
 
@@ -209,6 +253,8 @@ async function refreshRemote($: EngineInterface, cache: Cache, isForced: boolean
 
     const next = cache.remote
     await update($, remote, () => next)
+    lastRemote = next
+    await exportSnapshot($)
   } finally {
     cache.isBusy = false
   }
@@ -235,9 +281,12 @@ export const register: Register = on => {
     // the local git state is re-read on the same tick, not only when a tool call ends
     tick = $.clock.every(60_000, () => {
       void refresh($).catch(() => {})
+      void checkReader($).catch(() => {})
       $.ui.invalidate('ui.render')
       kick($, cache, false)
     })
+    herdr = await findHerdr($).catch(() => null)
+    await checkReader($).catch(() => {})
     kick($, cache, true)
     await refresh($).catch(() => {})
     return next(e)
@@ -266,9 +315,10 @@ export const register: Register = on => {
     const below = await next(e)
     const i = await read($, info)
     if (i === null || e.props.hasSurvey) return below
+    // Herdr's status bar shows the same capsules: don't draw them twice
+    if (drawnByHerdr && e.surface === 'terminal') return below
     // the network parts belong to a branch: ignore them until they catch up after a switch
-    const loaded = await read($, remote)
-    const r = loaded !== null && i.branch !== null && loaded.branch === i.branch ? loaded : null
+    const r = remoteFor(i, await read($, remote))
 
     const { Box, Text } = $.ui.resolve(e)
     const g = NERD
@@ -293,8 +343,7 @@ export const register: Register = on => {
     if (i.d7 !== null) uses.push([I_D7, i.d7.pct, fmtReset(i.d7.resetsAt, now), 'd7'])
 
     // commits not pushed / not pulled, or ↑新 for a branch never pushed; empty when in sync
-    const unpushed = r !== null && isUnpushed(r, i.hasUpstream)
-    const sync = `${i.ahead > 0 ? `↑${i.ahead} ` : ''}${i.behind > 0 ? `↓${i.behind} ` : ''}${unpushed ? '↑新 ' : ''}`
+    const sync = syncText(i, r)
     // PR, CI and production, only when there is something to say
     const extra = r === null ? [] : chips(r)
     const extraText = extra.length > 0 ? `│ ${extra.map(c => `${c.text} `).join('')}` : ''
